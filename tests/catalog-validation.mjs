@@ -30,8 +30,11 @@ check('référence section 6 : 63 lignes lues', reference.length === 63);
 check('63 produits', products.length === 63);
 check('63 identifiants uniques', byId.size === 63);
 check('mêmes produits, dans le même ordre', reference.filter((r, i) => products[i]?.id !== r.id).map((r) => r.id));
-check('63 prix identiques à la section 6', reference.filter((r) => byId.get(r.id)?.priceDZD !== r.price)
-  .map((r) => `${r.id} : ${byId.get(r.id)?.priceDZD} au lieu de ${r.price}`));
+// La section 6 donne les prix d'ouverture. Depuis, le propriétaire les change dans admin.html : un écart est signalé, pas refusé.
+reference.filter((r) => byId.get(r.id)?.priceDZD !== r.price)
+  .forEach((r) => console.log(`INFO  ${r.id} : ${byId.get(r.id)?.priceDZD} DA, ${r.price} DA à l'ouverture`));
+check('un produit par ligne, prix puis disponibilité (admin.js et publish.sh en dépendent)', products.filter((p) => json.split('\n')
+  .filter((l) => l.includes(`"id": "${p.id}"`) && l.includes(`"priceDZD": ${p.priceDZD},`) && l.includes(`"available": ${p.available},`)).length !== 1).map((p) => p.id));
 check('noms FR / EN / AR identiques à la section 6', reference.filter((r) => {
   const n = byId.get(r.id)?.name;
   return !n || n.fr !== r.fr || n.en !== r.en || n.ar !== r.ar;

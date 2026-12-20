@@ -7,9 +7,12 @@ const { chromium } = require('playwright-core');
 
 const root = path.resolve(__dirname, '..');
 const shots = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
+const catalogText = readFileSync(path.join(root, 'catalog.js'), 'utf8');
+const products = JSON.parse(catalogText.split('window.FRIO_CATALOG =')[1].trim().replace(/;$/, '')).products;
+// Les noms viennent de la référence ; les prix de catalog.js, car le propriétaire les change.
 const reference = [...readFileSync(path.join(root, 'docs/reference/catalogue-section-6.md'), 'utf8')
-  .matchAll(/^\| ([A-Z]{3}-\d{3}) \| (.+?) \| (.+?) \| (.+?) \| (\d+) \| .+? \|\r?$/gm)]
-  .map(([, id, fr, en, ar, price]) => ({ id, fr, en, ar, price }));
+  .matchAll(/^\| ([A-Z]{3}-\d{3}) \| (.+?) \| (.+?) \| (.+?) \| \d+ \| .+? \|\r?$/gm)]
+  .map(([, id, fr, en, ar]) => ({ id, fr, en, ar, price: String(products.find((p) => p.id === id).priceDZD) }));
 const priceOf = (id) => Number(reference.find((r) => r.id === id).price);
 const SIZES = [[320, 640], [390, 844], [768, 1024], [1366, 768]];
 
@@ -151,8 +154,9 @@ const clean = (l) => !l.over && !l.small.length && !l.cut.length;
     check(at('recherche sans accent'), r[0] === 'CRE-006', r);
     r = await find('فراولة');
     check(at('recherche en arabe'), ['MOJ-003', 'MAT-003', 'MIL-002'].every((id) => r.includes(id)), r);
-    r = await find('400');
-    check(at('recherche par prix'), r.slice().sort().join() === reference.filter((x) => x.price === '400').map((x) => x.id).sort().join(), r);
+    const { price } = reference[0];
+    r = await find(price);
+    check(at('recherche par prix'), r.slice().sort().join() === reference.filter((x) => x.price === price).map((x) => x.id).sort().join(), r);
     await find('matcha');
     await shot('recherche');
     await page.click('[data-row="MAT-003"] a');
@@ -227,12 +231,38 @@ const clean = (l) => !l.over && !l.small.length && !l.cut.length;
     await context.close();
   });
 
+  const change = (id, from, to, text = catalogText) => text.split('\n').map((l) => (l.includes(`"id": "${id}"`) ? l.replace(from, to) : l)).join('\n');
+
+  // Le téléphone a gardé l'ancien catalog.js : la carte reprend les prix du site, sans rechargement. Sans réseau, elle reste ouverte.
+  const refreshed = [true, false].map(async (online) => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const fresh = change('MOJ-003', /"available": true/, '"available": false', change('MOJ-002', /"priceDZD": \d+/, '"priceDZD": 12345'));
+    let now = catalogText;
+    await page.route('**/catalog.js*', (route) => {
+      if (route.request().resourceType() === 'script') return route.fulfill({ contentType: 'text/javascript', body: catalogText });
+      return online ? route.fulfill({ contentType: 'text/javascript', body: now }) : route.abort();
+    });
+    await page.addInitScript(() => localStorage.setItem('frio-menu:cart', JSON.stringify({ at: Date.now(), items: [['MOJ-002', 2], ['MOJ-003', 1]] })));
+    await page.goto(`${url}#/panier`);
+    const before = await page.innerText('.total bdi');
+    check(`prix du moment (réseau ${online}) : au départ, ceux du téléphone`, before === String(2 * priceOf('MOJ-002') + priceOf('MOJ-003')), before);
+    now = fresh;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForTimeout(300);
+    const after = await page.innerText('.total bdi');
+    check(`prix du moment (réseau ${online}) : total`, after === (online ? '24690' : before), after);
+    await page.evaluate(() => { location.hash = '#/'; });
+    await page.fill('#search', '12345');
+    const found = await page.$$eval('[data-row]', (els) => els.map((e) => e.dataset.row).join());
+    check(`prix du moment (réseau ${online}) : recherche`, found === (online ? 'MOJ-002' : ''), found);
+    await page.close();
+  });
+
   // Un produit épuisé : impossible à ajouter, retiré d'un panier déjà rempli.
   const soldOut = (async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     await page.route('**/catalog.js*', async (route) => {
-      const lines = readFileSync(path.join(root, 'catalog.js'), 'utf8').split('\n');
-      await route.fulfill({ contentType: 'text/javascript', body: lines.map((l) => (l.includes('"id": "MOJ-001"') || l.includes('"id":"MOJ-001"') ? l.replace(/"available":\s*true/, '"available":false') : l)).join('\n') });
+      await route.fulfill({ contentType: 'text/javascript', body: change('MOJ-001', '"available": true', '"available": false') });
     });
     await page.addInitScript(() => localStorage.setItem('frio-menu:cart', JSON.stringify({ at: Date.now(), items: [['MOJ-001', 1], ['MOJ-002', 1]] })));
     await page.goto(`${url}#/c/mojitos`);
@@ -261,7 +291,7 @@ const clean = (l) => !l.over && !l.small.length && !l.cut.length;
     await context.close();
   });
 
-  await Promise.all([...sizes, soldOut, ...degraded]);
+  await Promise.all([...sizes, soldOut, ...refreshed, ...degraded]);
   await browser.close();
   server.close();
   console.log(`${passed} contrôles réussis, ${failed} en échec`);

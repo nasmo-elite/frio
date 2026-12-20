@@ -1,8 +1,8 @@
 /*
  * FRIO CAFÉTÉRIA : source unique de la carte (noms, prix, catégories, photos).
- * Pour changer un prix : modifier "priceDZD" du produit, puis lancer
- *   node tests/catalog-validation.mjs
- * La valeur de FRIO_CATALOG est du JSON strict (pas de virgule finale).
+ * "priceDZD" et "available" sont changés par le propriétaire dans admin.html, directement sur le site.
+ * Pour le reste : modifier ici, puis lancer node tests/catalog-validation.mjs
+ * Garder un produit par ligne : admin.js et tools/publish.sh comptent dessus. La valeur de FRIO_CATALOG est du JSON strict (pas de virgule finale).
  *
  * imageStatus : "pending"      photo pas encore fournie
  *               "illustrative" visuel d'illustration présent dans "image"
@@ -14,7 +14,7 @@
  * ingredients / allergens : null = non renseigné, jamais affiché comme un fait.
  */
 window.FRIO_CATALOG = {
-  "version": "2027.3.0",
+  "version": "2027.4.0",
   "currency": "DZD",
   "social": {"instagram": null, "facebook": null},
   "categories": [

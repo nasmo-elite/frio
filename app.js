@@ -79,7 +79,7 @@
   const normalize = (s) => s.normalize('NFD').replace(/[\u0300-\u036f\u064b-\u065f\u0670\u0640]/g, '').toLowerCase()
     .replace(/œ/g, 'oe').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
     .replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const index = products.map((p) => {
+  const buildIndex = () => products.map((p) => {
     const names = Object.values(p.name).map(normalize);
     const group = Object.values(categories.find((c) => c.id === p.categoryId).name).map(normalize);
     return {
@@ -87,6 +87,7 @@
       details: Object.values(p.description || {}).map(normalize).join(' ').split(' ').filter(Boolean),
     };
   });
+  let index = buildIndex();
   // Un nombre complet (« 400 », « 1 ») vise ce nombre ; un mot latin, le début des mots ; un mot arabe, n'importe où (préfixes ال et ب).
   function matches(words, token) {
     const prefix = () => words.some((w) => w.startsWith(token));
@@ -318,7 +319,30 @@
   document.addEventListener('input', (event) => { if (event.target.id === 'search') setQuery(event.target.value); });
   document.addEventListener('submit', (event) => { event.preventDefault(); $('search').blur(); });
 
+  /* ---------- Prix du moment : le téléphone peut garder l'ancien catalog.js dix minutes, donc on le redemande au site ---------- */
+  async function refresh() {
+    let fresh;
+    try {
+      const text = await (await fetch(document.querySelector('script[src^="catalog.js"]').src, { cache: 'no-cache' })).text();
+      fresh = JSON.parse(text.split('window.FRIO_CATALOG =')[1].trim().replace(/;$/, '')).products;
+    } catch (e) { return; } // pas de réseau : la carte déjà chargée reste affichée
+    const changed = fresh.filter(({ id, priceDZD, available }) => byId.has(id) && (byId.get(id).priceDZD !== priceDZD || byId.get(id).available !== available));
+    if (!changed.length) return;
+    changed.forEach(({ id, priceDZD, available }) => Object.assign(byId.get(id), { priceDZD, available }));
+    index = buildIndex();
+    const gone = changed.filter((p) => p.available === false && cart.delete(p.id));
+    if (gone.length) { saveCart(); toast(`${byId.get(gone[0].id).name[lang]} : ${t().no}`); }
+    if (document.body.dataset.view === 'home') { $('results').innerHTML = results(); return; } // sans fermer le clavier
+    const y = window.scrollY;
+    render();
+    window.scrollTo(0, y);
+  }
+
   history.scrollRestoration = 'manual';
   depth = (history.state && history.state.depth) || 0;
   show(false);
+  if (location.protocol !== 'file:') {
+    refresh();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  }
 })();
